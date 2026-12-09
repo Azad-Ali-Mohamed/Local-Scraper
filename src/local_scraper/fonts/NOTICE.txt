@@ -1,0 +1,2 @@
+OpenDyslexic is included under the SIL Open Font License.
+Source: https://github.com/antijingoist/open-dyslexic

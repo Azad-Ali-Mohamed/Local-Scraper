@@ -72,3 +72,19 @@ def test_discover_deeper_includes_nested_page(site):
     paths = {p.path for p in pages}
     assert "/team" in paths
     assert all(p.kind == "html" for p in pages)
+
+
+def test_discover_stop_keeps_pages_found_so_far(site):
+    cancel = threading.Event()
+    seen: list[str] = []
+
+    def on_page(page):
+        seen.append(page.path)
+        if page.path == "/":
+            cancel.set()
+
+    pages = discover(site + "/", max_depth=2, cancel=cancel, on_page=on_page)
+    paths = {p.path for p in pages}
+    assert "/" in paths
+    assert paths == set(seen)
+    assert "/team" not in paths

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Event
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
@@ -34,7 +36,14 @@ def _title(body: bytes, path: str) -> str:
     return path or "/"
 
 
-def discover(start_url: str, max_depth: int = 2, *, timeout_s: float = 20.0) -> list[DiscoveredPage]:
+def discover(
+    start_url: str,
+    max_depth: int = 2,
+    *,
+    timeout_s: float = 20.0,
+    cancel: Event | None = None,
+    on_page: Callable[[DiscoveredPage], None] | None = None,
+) -> list[DiscoveredPage]:
     start = normalize_url(start_url)
     fetcher = Fetcher(timeout_s=timeout_s)
     frontier = Frontier()
@@ -43,6 +52,8 @@ def discover(start_url: str, max_depth: int = 2, *, timeout_s: float = 20.0) -> 
     parent_of: dict[str, str | None] = {start: None}
     try:
         while item := frontier.next():
+            if cancel is not None and cancel.is_set():
+                break
             if item.kind != "html" or item.depth > max_depth:
                 continue
             try:
@@ -58,15 +69,16 @@ def discover(start_url: str, max_depth: int = 2, *, timeout_s: float = 20.0) -> 
             if "html" not in ctype:
                 continue
             path = urlparse(result.final_url).path or "/"
-            pages.append(
-                DiscoveredPage(
-                    url=normalize_url(result.final_url),
-                    path=path,
-                    depth=item.depth,
-                    title=_title(result.body, path),
-                    parent=parent_of.get(item.url),
-                )
+            page = DiscoveredPage(
+                url=normalize_url(result.final_url),
+                path=path,
+                depth=item.depth,
+                title=_title(result.body, path),
+                parent=parent_of.get(item.url),
             )
+            pages.append(page)
+            if on_page is not None:
+                on_page(page)
             if item.depth >= max_depth:
                 continue
             for found in extract(result.body, result.content_type, result.final_url):
