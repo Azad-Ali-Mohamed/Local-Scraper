@@ -103,6 +103,7 @@ class LocalScraperApp:
         shell.pack(fill="both", expand=True)
         shell.columnconfigure(1, weight=1)
         shell.rowconfigure(0, weight=1)
+        shell.rowconfigure(1, weight=0)
 
         side = ttk.Frame(shell, padding=(0, 0, 20, 0))
         side.grid(row=0, column=0, sticky="nsw")
@@ -190,11 +191,42 @@ class LocalScraperApp:
             "<Configure>",
             lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")),
         )
-        self._canvas.create_window((0, 0), window=self._list, anchor="nw")
+        self._list_window = self._canvas.create_window((0, 0), window=self._list, anchor="nw")
         self._canvas.configure(yscrollcommand=scroll.set)
         self._canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        self._canvas.bind("<Configure>", self._on_canvas_size)
         self._placeholder()
+
+        term_wrap = tk.Frame(shell, bg=LINE, highlightthickness=0)
+        term_wrap.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        term_inner = tk.Frame(term_wrap, bg="#17171a")
+        term_inner.pack(fill="both", expand=True, padx=1, pady=1)
+        term_head = tk.Frame(term_inner, bg="#17171a")
+        term_head.pack(fill="x")
+        tk.Label(
+            term_head,
+            text="Status",
+            bg="#17171a",
+            fg="#9aa3b2",
+            font=(self._mono, 9, "bold"),
+            anchor="w",
+        ).pack(side="left", padx=8, pady=(4, 0))
+        self._term = tk.Text(
+            term_inner,
+            height=6,
+            wrap="word",
+            bg="#17171a",
+            fg="#e8eaed",
+            insertbackground="#e8eaed",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            font=(self._mono, 10),
+            state="disabled",
+        )
+        self._term.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.log("Ready. Paste a URL and press Scan.")
 
     def _set_icon(self) -> None:
         path = ICON
@@ -205,6 +237,22 @@ class LocalScraperApp:
         image = tk.PhotoImage(file=str(use))
         self.root.iconphoto(True, image)
         self.root._icon_image = image
+
+    def log(self, message: str) -> None:
+        if not hasattr(self, "_term"):
+            return
+        self._term.configure(state="normal")
+        self._term.insert("end", message.rstrip() + "\n")
+        self._term.see("end")
+        self._term.configure(state="disabled")
+
+    def terminal_text(self) -> str:
+        if not hasattr(self, "_term"):
+            return ""
+        return self._term.get("1.0", "end-1c")
+
+    def _on_canvas_size(self, event) -> None:
+        self._canvas.itemconfigure(self._list_window, width=event.width)
 
     def _placeholder(self) -> None:
         for child in self._list.winfo_children():
@@ -224,7 +272,9 @@ class LocalScraperApp:
 
     def on_cancel(self) -> None:
         self._cancel.set()
-        self.status_var.set("Stopping… keeping pages found so far.")
+        self.status_var.set("Stopping…")
+        self.log("Stop requested. Waiting for the current page, then finishing.")
+        self.cancel_btn.configure(state="disabled")
 
     def select_all(self) -> None:
         for var in self._checks:
@@ -303,6 +353,10 @@ class LocalScraperApp:
         ).pack(side="left", fill="x", expand=True)
         n = len(self._pages)
         self.status_var.set(f"Scanning… {n} page{'s' if n != 1 else ''} so far.")
+        self.log(f"found  d={page.depth}  {page.path}")
+        self._canvas.configure(scrollregion=self._canvas.bbox("all"))
+        self._canvas.yview_moveto(1.0)
+        self.root.update_idletasks()
 
     def on_scan(self) -> None:
         url = self.url_var.get().strip()
@@ -319,6 +373,7 @@ class LocalScraperApp:
         self._placeholder()
         self._set_busy(True, scanning=True)
         self.status_var.set("Scanning…")
+        self.log(f"Scan started  {url}  depth={depth}")
 
         def on_page(page: DiscoveredPage) -> None:
             self.root.after(0, lambda p=page: self._append_page(p))
@@ -339,16 +394,22 @@ class LocalScraperApp:
         self._set_busy(False)
         if err:
             self.status_var.set(err)
+            self.log(f"error  {err}")
             return
         n = len(self._pages) or len(pages)
         if n == 0:
             self._placeholder()
             self.status_var.set("No same-site pages found.")
+            self.log("Scan finished. No same-site pages found.")
             return
         if stopped:
-            self.status_var.set(f"Scan stopped. {n} page{'s' if n != 1 else ''} found so far. Tick what to copy.")
+            msg = f"Scan stopped. Finished. {n} page{'s' if n != 1 else ''} kept. Tick what to copy."
+            self.status_var.set(msg)
+            self.log(f"Scan stopped. Finished. Kept {n} page{'s' if n != 1 else ''}.")
         else:
-            self.status_var.set(f"{n} page{'s' if n != 1 else ''} found. Tick what to copy.")
+            msg = f"Scan finished. {n} page{'s' if n != 1 else ''} found. Tick what to copy."
+            self.status_var.set(msg)
+            self.log(f"Scan finished. {n} page{'s' if n != 1 else ''} found.")
         self._sync_copy()
 
     def on_copy(self) -> None:
@@ -358,9 +419,10 @@ class LocalScraperApp:
         out = Path(self.out_var.get().strip() or DEFAULT_OUT).expanduser()
         host = urlparse(urls[0]).hostname or "site"
         dest = out / host
+        include_assets = bool(self.assets_var.get())
         self._set_busy(True, scanning=False)
         self.status_var.set(f"Copying {len(urls)} page{'s' if len(urls) != 1 else ''}…")
-        include_assets = bool(self.assets_var.get())
+        self.log(f"Copy started  {len(urls)} pages  assets={'on' if include_assets else 'off'}  -> {dest}")
 
         def work() -> None:
             try:
@@ -378,8 +440,10 @@ class LocalScraperApp:
         self._set_busy(False)
         if err:
             self.status_var.set(err)
+            self.log(f"error  {err}")
             return
         self.status_var.set(f"Saved {n} file{'s' if n != 1 else ''} to {dest}")
+        self.log(f"Copy finished. Saved {n} file{'s' if n != 1 else ''} to {dest}")
 
 
 def run_gui() -> None:
