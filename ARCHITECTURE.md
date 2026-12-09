@@ -238,10 +238,11 @@ The job runner imports these. They do not import the CLI.
 
 ## Application
 
-`local-scraper` opens a local Operate UI on 127.0.0.1.
+`local-scraper` opens a desktop window. `--web` is the loopback UI.
 
 1. Discover (`discover.py`) walks same-host HTML up to the chosen depth and returns title/path/depth.
 2. The user ticks pages and sets **Get assets from the page**.
-3. Copy (`copy_job.py`) fetches only those pages, optionally their assets, and rewrites links.
+3. **Save copy to** uses a native folder picker (`folders.py`).
+4. Copy (`copy_job.py`) fetches only those pages, optionally their assets, and rewrites links.
 
 The UI does not auto-download the whole site.

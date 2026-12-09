@@ -1,6 +1,6 @@
 # Local Scraper
 
-A local app: scan a site, see its subpages, choose how deep to go, and optionally pull assets (CSS, images, fonts) into a folder you can open offline.
+Desktop app: scan a site, see subpages, pick what to copy, and choose the save folder on your machine.
 
 ## Run
 
@@ -11,16 +11,16 @@ pip install -e .
 local-scraper
 ```
 
-Opens http://127.0.0.1:8765/
-
 1. Paste a start URL.
 2. Pick scan depth (this page only, through four clicks).
 3. Scan — same-host pages show up with title, path, and depth.
 4. Tick the pages you want (select all / none if needed).
 5. Toggle **Get assets from the page** for CSS/images/fonts, or leave it off for HTML only.
-6. Make local copy. Files land under `~/Local-Scraper-copies/<host>/`.
+6. **Save copy to** → **Browse** opens your folder picker. Copies go in `<that folder>/<host>/`.
 
-`local-scraper --port 9000 --no-browser` if you want to open the URL yourself.
+Default folder is `~/Local-Scraper-copies`.
+
+`local-scraper --web` still opens the browser UI if you want it.
 
 ## How it works
 

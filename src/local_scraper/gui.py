@@ -1,0 +1,313 @@
+"""Desktop window for scanning a site and copying selected pages."""
+
+from __future__ import annotations
+
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+from urllib.parse import urlparse
+
+from local_scraper.copy_job import copy_pages
+from local_scraper.discover import DiscoveredPage, discover
+from local_scraper.folders import choose_directory
+
+BG = "#ffffff"
+INK = "#17171a"
+MUTED = "#5c6370"
+ACCENT = "#0053fd"
+ACCENT_HOVER = "#0046d6"
+LINE = "#e6eaf2"
+DEFAULT_OUT = Path.home() / "Local-Scraper-copies"
+
+
+def _style(root: tk.Tk) -> None:
+    root.configure(bg=BG)
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except tk.TclError:
+        pass
+    font = ("Ubuntu", 10)
+    title = ("Ubuntu", 16, "bold")
+    small = ("Ubuntu", 9)
+    style.configure(".", background=BG, foreground=INK, font=font)
+    style.configure("TFrame", background=BG)
+    style.configure("TLabel", background=BG, foreground=INK, font=font)
+    style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=small)
+    style.configure("Title.TLabel", background=BG, foreground=INK, font=title)
+    style.configure("TCheckbutton", background=BG, foreground=INK, font=font)
+    style.configure("TCombobox", fieldbackground=BG, background=BG, foreground=INK)
+    style.configure("TEntry", fieldbackground=BG, foreground=INK)
+    style.configure(
+        "Accent.TButton",
+        background=ACCENT,
+        foreground="#ffffff",
+        font=("Ubuntu", 10, "bold"),
+        padding=(14, 8),
+        borderwidth=0,
+    )
+    style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#99b6fe")])
+    style.configure(
+        "Ghost.TButton",
+        background=BG,
+        foreground=INK,
+        padding=(12, 7),
+        borderwidth=1,
+        relief="solid",
+    )
+    style.map("Ghost.TButton", background=[("active", "#f4f7ff")])
+    style.configure("TSeparator", background=LINE)
+
+
+class LocalScraperApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title("Local Scraper")
+        self.root.geometry("1080x700")
+        self.root.minsize(880, 560)
+        _style(root)
+
+        self.url_var = tk.StringVar()
+        self.depth_var = tk.StringVar(value="1")
+        self.out_var = tk.StringVar(value=str(DEFAULT_OUT))
+        self.assets_var = tk.BooleanVar(value=True)
+        self.status_var = tk.StringVar(value="Paste a URL and scan to see subpages.")
+        self._pages: list[DiscoveredPage] = []
+        self._checks: list[tk.BooleanVar] = []
+        self._busy = False
+
+        self._build()
+
+    def _build(self) -> None:
+        shell = ttk.Frame(self.root, padding=20)
+        shell.pack(fill="both", expand=True)
+        shell.columnconfigure(1, weight=1)
+        shell.rowconfigure(0, weight=1)
+
+        side = ttk.Frame(shell, padding=(0, 0, 20, 0))
+        side.grid(row=0, column=0, sticky="nsw")
+        side.configure(width=320)
+
+        ttk.Label(side, text="Local Scraper", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            side,
+            text="Scan a site, pick pages, save a local copy.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(4, 18))
+
+        ttk.Label(side, text="Start URL").pack(anchor="w")
+        ttk.Entry(side, textvariable=self.url_var, width=36).pack(fill="x", pady=(4, 12))
+
+        depth_row = ttk.Frame(side)
+        depth_row.pack(fill="x", pady=(0, 12))
+        ttk.Label(depth_row, text="Scan depth").pack(anchor="w")
+        depths = ttk.Combobox(
+            depth_row,
+            textvariable=self.depth_var,
+            values=("0", "1", "2", "3", "4"),
+            state="readonly",
+            width=8,
+        )
+        depths.pack(anchor="w", pady=(4, 0))
+        ttk.Label(
+            side,
+            text="0 = this page only. 1 = this page + links.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(4, 12))
+
+        self.scan_btn = ttk.Button(side, text="Scan", style="Accent.TButton", command=self.on_scan)
+        self.scan_btn.pack(fill="x", pady=(0, 16))
+
+        ttk.Checkbutton(
+            side,
+            text="Get assets from the page  (CSS, images, fonts)",
+            variable=self.assets_var,
+        ).pack(anchor="w", pady=(0, 16))
+
+        ttk.Label(side, text="Save copy to").pack(anchor="w")
+        path_row = ttk.Frame(side)
+        path_row.pack(fill="x", pady=(4, 12))
+        ttk.Entry(path_row, textvariable=self.out_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(path_row, text="Browse", style="Ghost.TButton", command=self.on_browse).pack(
+            side="left", padx=(8, 0)
+        )
+
+        self.copy_btn = ttk.Button(
+            side, text="Make local copy", style="Accent.TButton", command=self.on_copy, state="disabled"
+        )
+        self.copy_btn.pack(fill="x", pady=(4, 16))
+
+        ttk.Label(side, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(
+            anchor="w"
+        )
+
+        main = ttk.Frame(shell)
+        main.grid(row=0, column=1, sticky="nsew")
+        main.rowconfigure(1, weight=1)
+        main.columnconfigure(0, weight=1)
+
+        head = ttk.Frame(main)
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(head, text="Subpages", style="Title.TLabel").pack(side="left")
+        ttk.Button(head, text="Select all", style="Ghost.TButton", command=self.select_all).pack(
+            side="right"
+        )
+        ttk.Button(head, text="Select none", style="Ghost.TButton", command=self.select_none).pack(
+            side="right", padx=(0, 8)
+        )
+
+        list_wrap = tk.Frame(main, bg=LINE, highlightthickness=0)
+        list_wrap.grid(row=1, column=0, sticky="nsew")
+        inner = tk.Frame(list_wrap, bg=BG)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        self._canvas = tk.Canvas(inner, bg=BG, highlightthickness=0, bd=0)
+        scroll = ttk.Scrollbar(inner, orient="vertical", command=self._canvas.yview)
+        self._list = tk.Frame(self._canvas, bg=BG)
+        self._list.bind(
+            "<Configure>",
+            lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")),
+        )
+        self._canvas.create_window((0, 0), window=self._list, anchor="nw")
+        self._canvas.configure(yscrollcommand=scroll.set)
+        self._canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self._empty = ttk.Label(
+            self._list,
+            text="Nothing scanned yet. Same-site pages will show here with depth.",
+            style="Muted.TLabel",
+        )
+        self._empty.pack(anchor="w", padx=16, pady=20)
+
+    def on_browse(self) -> None:
+        initial = self.out_var.get().strip() or None
+        path = choose_directory(initial=initial)
+        if path:
+            self.out_var.set(str(path))
+
+    def select_all(self) -> None:
+        for var in self._checks:
+            var.set(True)
+        self._sync_copy()
+
+    def select_none(self) -> None:
+        for var in self._checks:
+            var.set(False)
+        self._sync_copy()
+
+    def _selected_urls(self) -> list[str]:
+        return [page.url for page, var in zip(self._pages, self._checks) if var.get()]
+
+    def _sync_copy(self) -> None:
+        if self._busy:
+            return
+        state = "normal" if self._selected_urls() else "disabled"
+        self.copy_btn.configure(state=state)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.scan_btn.configure(state="disabled" if busy else "normal")
+        if busy:
+            self.copy_btn.configure(state="disabled")
+        else:
+            self._sync_copy()
+
+    def _render_pages(self, pages: list[DiscoveredPage]) -> None:
+        for child in self._list.winfo_children():
+            child.destroy()
+        self._pages = pages
+        self._checks = []
+        if not pages:
+            ttk.Label(self._list, text="No same-site pages found.", style="Muted.TLabel").pack(
+                anchor="w", padx=16, pady=20
+            )
+            self._sync_copy()
+            return
+        header = tk.Frame(self._list, bg=BG)
+        header.pack(fill="x", padx=12, pady=(8, 0))
+        for text, width in ((" ", 4), ("Depth", 8), ("Title", 28), ("Path", 28)):
+            tk.Label(header, text=text, bg=BG, fg=MUTED, font=("Ubuntu", 8), anchor="w", width=width).pack(
+                side="left"
+            )
+        for page in pages:
+            row = tk.Frame(self._list, bg=BG)
+            row.pack(fill="x", padx=12, pady=2)
+            var = tk.BooleanVar(value=True)
+            self._checks.append(var)
+            ttk.Checkbutton(row, variable=var, command=self._sync_copy).pack(side="left")
+            tk.Label(row, text=str(page.depth), bg=BG, fg=MUTED, width=6, anchor="w").pack(side="left")
+            tk.Label(row, text=page.title or page.path, bg=BG, fg=INK, width=28, anchor="w").pack(
+                side="left"
+            )
+            tk.Label(
+                row, text=page.path, bg=BG, fg=MUTED, font=("Ubuntu Mono", 9), anchor="w"
+            ).pack(side="left", fill="x", expand=True)
+        self.status_var.set(f"{len(pages)} page{'s' if len(pages) != 1 else ''} found. Tick what to copy.")
+        self._sync_copy()
+
+    def on_scan(self) -> None:
+        url = self.url_var.get().strip()
+        if not url.startswith(("http://", "https://")):
+            self.status_var.set("URL must start with http:// or https://")
+            return
+        try:
+            depth = max(0, min(int(self.depth_var.get()), 4))
+        except ValueError:
+            depth = 1
+        self._set_busy(True)
+        self.status_var.set("Scanning…")
+
+        def work() -> None:
+            try:
+                pages = discover(url, max_depth=depth)
+                err = ""
+            except Exception as exc:
+                pages = []
+                err = str(exc)
+            self.root.after(0, lambda: self._scan_done(pages, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _scan_done(self, pages: list[DiscoveredPage], err: str) -> None:
+        self._set_busy(False)
+        if err:
+            self.status_var.set(err)
+            return
+        self._render_pages(pages)
+
+    def on_copy(self) -> None:
+        urls = self._selected_urls()
+        if not urls:
+            return
+        out = Path(self.out_var.get().strip() or DEFAULT_OUT).expanduser()
+        host = urlparse(urls[0]).hostname or "site"
+        dest = out / host
+        self._set_busy(True)
+        self.status_var.set(f"Copying {len(urls)} page{'s' if len(urls) != 1 else ''}…")
+        include_assets = bool(self.assets_var.get())
+
+        def work() -> None:
+            try:
+                saved = copy_pages(urls, dest, include_assets=include_assets)
+                err = ""
+                n = len(saved)
+            except Exception as exc:
+                err = str(exc)
+                n = 0
+            self.root.after(0, lambda: self._copy_done(dest, n, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _copy_done(self, dest: Path, n: int, err: str) -> None:
+        self._set_busy(False)
+        if err:
+            self.status_var.set(err)
+            return
+        self.status_var.set(f"Saved {n} file{'s' if n != 1 else ''} to {dest}")
+
+
+def run_gui() -> None:
+    root = tk.Tk()
+    LocalScraperApp(root)
+    root.mainloop()

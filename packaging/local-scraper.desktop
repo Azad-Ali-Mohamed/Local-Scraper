@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Local Scraper
+Comment=Scan a website and save a local copy
+Exec=/home/hpscr99/develop/Local-Scraper/.venv/bin/local-scraper
+Path=/home/hpscr99/develop/Local-Scraper
+Terminal=false
+Categories=Utility;Network;
+StartupNotify=true
