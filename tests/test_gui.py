@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from local_scraper.discover import DiscoveredPage
 from local_scraper.metadata import license_url_for
 
 tk = pytest.importorskip("tkinter")
@@ -70,5 +71,39 @@ def test_build_metadata_from_form(monkeypatch):
         assert meta["modified"] is True
         assert meta["modification"] == "rebuilt the stylesheet"
         assert meta["pages"] == 2
+    finally:
+        root.destroy()
+
+
+def test_scan_layout_resizes_without_left_overlap():
+    from local_scraper.gui import LocalScraperApp
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = LocalScraperApp(root)
+        app.on_new_scan()
+        for i in range(20):
+            app._append_page(
+                DiscoveredPage(
+                    url=f"https://example.com/page{i}",
+                    path=f"/page{i}.html",
+                    depth=i % 3,
+                    title=f"Page number {i}",
+                    parent=None,
+                )
+            )
+        for width, height in ((720, 500), (880, 560), (1080, 720), (1400, 900)):
+            root.geometry(f"{width}x{height}")
+            root.update_idletasks()
+            side_wrap = root.nametowidget(app._paned.panes()[0])
+            main = root.nametowidget(app._paned.panes()[1])
+            assert main.winfo_x() >= side_wrap.winfo_x() + side_wrap.winfo_width()
+            for child in app._list.winfo_children():
+                if child.winfo_manager() == "pack":
+                    assert child.winfo_rootx() >= main.winfo_rootx()
+        root.geometry("700x450")
+        root.update_idletasks()
+        assert (root.winfo_width(), root.winfo_height()) == (720, 500)
     finally:
         root.destroy()

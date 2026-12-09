@@ -15,8 +15,9 @@ Home: New scan or My copies.
 
 1. Paste a start URL and scan depth.
 2. Scan — pages appear live. Stop keeps what you have.
-3. Tick pages, optionally get assets, Browse for a folder, Make local copy (shows size).
-4. My copies: open the saved site, show in the file manager, delete, or scan deeper.
+3. Drag the divider between the form and the list to resize them; the window can go down to 720x500.
+4. Tick pages, optionally get assets, Browse for a folder, Make local copy (shows size).
+5. My copies: open the saved site, show in the file manager, delete, or scan deeper.
 
 Every copied folder gets `LOCAL-SCRAPE-METADATA.json` with the source URL, original documentation, license and license URL, what the copy was downloaded for (personal use, education or research, internal business use, commercial use, public sharing, other), whether it was modified, and a modification note. Pick the license and purpose before copying; an unknown license is allowed but its URL is left blank.
 

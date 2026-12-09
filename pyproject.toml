@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-scraper"
-version = "1.3.0"
+version = "1.3.1"
 description = "Download a website into a browsable local copy"
 readme = "README.md"
 requires-python = ">=3.11"

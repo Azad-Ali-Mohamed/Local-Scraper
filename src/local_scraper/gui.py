@@ -124,8 +124,12 @@ class LocalScraperApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("1080x720")
-        self.root.minsize(880, 560)
+        screen_w = root.winfo_screenwidth()
+        screen_h = root.winfo_screenheight()
+        width = min(1080, max(760, screen_w - 120))
+        height = min(720, max(560, screen_h - 160))
+        self.root.geometry(f"{width}x{height}")
+        self.root.minsize(720, 500)
         self._set_icon()
         family, mono = FAMILY, FAMILY_MONO
         try:
@@ -265,10 +269,13 @@ class LocalScraperApp:
         self._lib_list.pack(fill="both", expand=True)
 
     def _build_scan(self) -> None:
-        self._scan.columnconfigure(1, weight=1)
+        self._scan.columnconfigure(0, weight=1)
         self._scan.rowconfigure(0, weight=1)
-        side_wrap = ttk.Frame(self._scan, padding=(0, 0, 14, 0))
-        side_wrap.grid(row=0, column=0, sticky="nsw")
+        paned = ttk.PanedWindow(self._scan, orient="horizontal")
+        paned.grid(row=0, column=0, sticky="nsew")
+        self._paned = paned
+        side_wrap = ttk.Frame(paned, padding=(0, 0, 14, 0))
+        paned.add(side_wrap, weight=0)
         side_canvas = tk.Canvas(side_wrap, bg=BG, highlightthickness=0, bd=0, width=340)
         side_scroll = ttk.Scrollbar(side_wrap, orient="vertical", command=side_canvas.yview)
         side_canvas.configure(yscrollcommand=side_scroll.set)
@@ -289,9 +296,12 @@ class LocalScraperApp:
 
         ttk.Button(side, text="Home", style="Ghost.TButton", command=self.show_home).pack(anchor="w", pady=(0, 16))
         ttk.Label(side, text=APP_NAME, style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(side, text="Scan a site, pick pages, save a local copy.", style="Muted.TLabel").pack(
-            anchor="w", pady=(6, 24)
-        )
+        ttk.Label(
+            side,
+            text="Scan a site, pick pages, save a local copy.",
+            style="Muted.TLabel",
+            wraplength=340,
+        ).pack(anchor="w", pady=(6, 24))
 
         ttk.Label(side, text="Start URL", style="Heading.TLabel").pack(anchor="w")
         ttk.Entry(side, textvariable=self.url_var, width=36).pack(fill="x", pady=(10, 22))
@@ -306,7 +316,7 @@ class LocalScraperApp:
         ).pack(anchor="w", pady=(10, 6))
         ttk.Label(
             side,
-            text="0 = this page only. 1 = this page + links.",
+            text="0 = this page only; 1 = plus links",
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(0, 22))
 
@@ -321,7 +331,7 @@ class LocalScraperApp:
 
         ttk.Checkbutton(
             side,
-            text="Get assets from the page  (CSS, images, fonts)",
+            text="Get assets (CSS, images, fonts)",
             variable=self.assets_var,
         ).pack(anchor="w", pady=(0, 22))
 
@@ -333,7 +343,7 @@ class LocalScraperApp:
             side="left", padx=(8, 0)
         )
 
-        details = ttk.LabelFrame(side, text="Copy details", padding=12)
+        details = ttk.LabelFrame(side, text="Copy details", padding=12, width=340)
         details.pack(fill="x", pady=(0, 16))
         ttk.Label(details, text="Original documentation", style="Muted.TLabel").pack(anchor="w")
         ttk.Entry(details, textvariable=self.orig_doc_var).pack(fill="x", pady=(6, 12))
@@ -359,8 +369,9 @@ class LocalScraperApp:
         ttk.Entry(details, textvariable=self.modification_var).pack(fill="x", pady=(6, 0))
         ttk.Label(
             details,
-            text="Saved as LOCAL-SCRAPE-METADATA.json in the copied folder.",
+            text="Writes LOCAL-SCRAPE-METADATA.json here.",
             style="Muted.TLabel",
+            wraplength=300,
         ).pack(anchor="w", pady=(10, 0))
 
         self.copy_btn = ttk.Button(
@@ -369,12 +380,18 @@ class LocalScraperApp:
         self.copy_btn.pack(fill="x", pady=(4, 16))
         ttk.Label(side, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(anchor="w")
 
-        main = ttk.Frame(self._scan)
-        main.grid(row=0, column=1, sticky="nsew")
-        main.rowconfigure(1, weight=1)
+        main = ttk.Frame(paned)
+        paned.add(main, weight=1)
+        main.rowconfigure(2, weight=1)
         main.columnconfigure(0, weight=1)
+        ttk.Label(
+            main,
+            text="Drag the divider between this list and the form to resize them.",
+            style="Muted.TLabel",
+            wraplength=420,
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
         head = ttk.Frame(main)
-        head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        head.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         ttk.Label(head, text="Subpages", style="Heading.TLabel").pack(side="left")
         ttk.Button(head, text="Select all", style="Ghost.TButton", command=self.select_all).pack(side="right")
         ttk.Button(head, text="Select none", style="Ghost.TButton", command=self.select_none).pack(
@@ -382,17 +399,19 @@ class LocalScraperApp:
         )
 
         list_wrap = tk.Frame(main, bg=LINE, highlightthickness=0)
-        list_wrap.grid(row=1, column=0, sticky="nsew")
+        list_wrap.grid(row=2, column=0, sticky="nsew")
         inner = tk.Frame(list_wrap, bg=BG)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         self._canvas = tk.Canvas(inner, bg=BG, highlightthickness=0, bd=0)
         scroll = ttk.Scrollbar(inner, orient="vertical", command=self._canvas.yview)
+        xscroll = ttk.Scrollbar(inner, orient="horizontal", command=self._canvas.xview)
         self._list = tk.Frame(self._canvas, bg=BG)
         self._list.bind("<Configure>", lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
         self._list_window = self._canvas.create_window((0, 0), window=self._list, anchor="nw")
-        self._canvas.configure(yscrollcommand=scroll.set)
+        self._canvas.configure(yscrollcommand=scroll.set, xscrollcommand=xscroll.set)
         self._canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        xscroll.pack(side="bottom", fill="x")
         self._canvas.bind("<Configure>", self._on_canvas_size)
         self._placeholder()
 
@@ -531,7 +550,8 @@ class LocalScraperApp:
             self._copy_done(dest, n, nbytes, err, meta)
 
     def _on_canvas_size(self, event) -> None:
-        self._canvas.itemconfigure(self._list_window, width=event.width)
+        width = max(event.width, self._list.winfo_reqwidth())
+        self._canvas.itemconfigure(self._list_window, width=width)
 
     def _placeholder(self) -> None:
         for child in self._list.winfo_children():
