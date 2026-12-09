@@ -2,35 +2,20 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
-from local_scraper.config import CrawlConfig
-from local_scraper.job import Job
+from local_scraper.app import run_app
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="local-scraper",
-        description="Download a website into a browsable local copy.",
+        description="Scan a website, pick subpages, and save a local copy.",
     )
-    parser.add_argument("url", nargs="?", help="Start URL")
-    parser.add_argument("--out", type=Path, default=Path("mirror"), help="Output directory")
-    parser.add_argument("--max-depth", type=int, default=3)
-    parser.add_argument("--max-pages", type=int, default=500)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
-
-    if not args.url:
-        parser.print_help()
-        print("\nArchitecture: see ARCHITECTURE.md")
-        return 0
-
-    config = CrawlConfig(
-        start_url=args.url,
-        out_dir=args.out,
-        max_depth=args.max_depth,
-        max_pages=args.max_pages,
-    )
-    Job(config).run()
+    run_app(host=args.host, port=args.port, open_browser=not args.no_browser)
     return 0
 
 

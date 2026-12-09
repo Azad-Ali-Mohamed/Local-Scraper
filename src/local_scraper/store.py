@@ -8,18 +8,21 @@ from urllib.parse import urlparse
 
 class Store:
     def __init__(self, out_dir: Path) -> None:
-        self.out_dir = out_dir
+        self.out_dir = out_dir.resolve()
 
     def path_for(self, url: str, content_type: str = "") -> Path:
         parsed = urlparse(url)
-        host = parsed.hostname or "unknown"
+        host = parsed.netloc or parsed.hostname or "unknown"
         path = parsed.path or "/"
-        if path.endswith("/"):
+        ctype = (content_type or "").lower()
+        is_html = "html" in ctype
+        suffix = Path(path).suffix
+        if path.endswith("/") or (is_html and not suffix):
             rel = Path(host) / path.lstrip("/") / "index.html"
         else:
             rel = Path(host) / path.lstrip("/")
         target = (self.out_dir / rel).resolve()
-        if not str(target).startswith(str(self.out_dir.resolve())):
+        if not str(target).startswith(str(self.out_dir)):
             raise ValueError(f"refusing path escape: {url}")
         return target
 

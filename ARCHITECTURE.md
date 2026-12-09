@@ -235,3 +235,13 @@ Fetcher = HttpFetcher | BrowserFetcher
 | `cli.py` | argparse |
 
 The job runner imports these. They do not import the CLI.
+
+## Application
+
+`local-scraper` opens a local Operate UI on 127.0.0.1.
+
+1. Discover (`discover.py`) walks same-host HTML up to the chosen depth and returns title/path/depth.
+2. The user ticks pages and sets **Get assets from the page**.
+3. Copy (`copy_job.py`) fetches only those pages, optionally their assets, and rewrites links.
+
+The UI does not auto-download the whole site.

@@ -19,5 +19,14 @@ dependencies = [
 [project.scripts]
 local-scraper = "local_scraper.cli:main"
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+local_scraper = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

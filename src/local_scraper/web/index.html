@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Scraper</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --paper: #efe6d6;
+      --panel: #f7f0e3;
+      --ink: #221c16;
+      --muted: #6f655a;
+      --line: #d4c6b0;
+      --accent: #8c2f0d;
+      --accent-hover: #6f240a;
+      --ok: #2f5d3c;
+      --danger: #8a1f1f;
+      --tick: #e7d7b8;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    button, input, select {
+      font: inherit;
+      color: inherit;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 320px minmax(0, 1fr);
+      min-height: 100%;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      padding: 28px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .brand {
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-size: 22px;
+    }
+    .brand span {
+      display: block;
+      margin-top: 4px;
+      font-size: 13px;
+      font-weight: 400;
+      color: var(--muted);
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    input[type="url"], input[type="text"], select {
+      height: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      background: #fffdf8;
+      border-radius: 4px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 88px; gap: 8px; }
+    .btn {
+      height: 44px;
+      border: 0;
+      border-radius: 4px;
+      background: var(--accent);
+      color: #fffaf4;
+      font-weight: 600;
+      cursor: pointer;
+      min-width: 44px;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn.ghost {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .toggle {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 14px;
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 400;
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .toggle input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); }
+    .hint { color: var(--muted); font-size: 13px; }
+    .log {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: pre-wrap;
+      min-height: 4.5em;
+    }
+    main {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      min-width: 0;
+    }
+    .main-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      padding: 22px 28px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .main-head h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .main-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      background: var(--paper);
+    }
+    td.path {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 13px;
+    }
+    .list {
+      overflow: auto;
+      padding: 0 16px 32px;
+    }
+    .empty {
+      padding: 48px 28px;
+      color: var(--muted);
+      max-width: 36em;
+    }
+    .depth {
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <div class="brand">Local Scraper<span>Inspect a site, then copy only what you pick.</span></div>
+      <label class="field">Start URL
+        <input id="url" type="url" placeholder="https://example.com" autocomplete="off">
+      </label>
+      <div class="row">
+        <label class="field">Scan depth
+          <select id="depth">
+            <option value="0">This page only</option>
+            <option value="1" selected>This page + links</option>
+            <option value="2">Two clicks deep</option>
+            <option value="3">Three clicks deep</option>
+            <option value="4">Four clicks deep</option>
+          </select>
+        </label>
+        <button class="btn" id="scan" type="button" style="align-self:end">Scan</button>
+      </div>
+      <label class="toggle">
+        <input id="assets" type="checkbox" checked>
+        <span>Get assets from the page<br><span class="hint">CSS, images, fonts. Turn off for HTML only.</span></span>
+      </label>
+      <label class="field">Save copy to
+        <input id="out" type="text">
+      </label>
+      <button class="btn" id="copy" type="button" disabled>Make local copy</button>
+      <p class="log" id="log"></p>
+    </aside>
+    <main>
+      <div class="main-head">
+        <div>
+          <h1>Subpages</h1>
+          <p id="summary">Scan a URL to see what can be copied.</p>
+        </div>
+        <div class="tools">
+          <button class="btn ghost" id="all" type="button">Select all</button>
+          <button class="btn ghost" id="none" type="button">Select none</button>
+        </div>
+      </div>
+      <div class="list" id="list">
+        <div class="empty">Nothing scanned yet. Pages on the same site will show up here with their depth, so you can tick only the ones you want.</div>
+      </div>
+    </main>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let pages = [];
+    $("out").value = "";
+
+    function log(msg) { $("log").textContent = msg; }
+
+    function render() {
+      if (!pages.length) {
+        $("list").innerHTML = '<div class="empty">No same-site pages found.</div>';
+        $("copy").disabled = true;
+        return;
+      }
+      const rows = pages.map((p, i) => `
+        <tr>
+          <td><input type="checkbox" data-i="${i}" ${p.selected ? "checked" : ""}></td>
+          <td class="depth">${p.depth}</td>
+          <td>${escapeHtml(p.title || p.path)}</td>
+          <td class="path">${escapeHtml(p.path)}</td>
+        </tr>`).join("");
+      $("list").innerHTML = `<table>
+        <thead><tr><th></th><th>Depth</th><th>Title</th><th>Path</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+      $("list").querySelectorAll("input[type=checkbox]").forEach((box) => {
+        box.addEventListener("change", () => {
+          pages[Number(box.dataset.i)].selected = box.checked;
+          syncCopy();
+        });
+      });
+      const n = pages.length;
+      const maxd = Math.max(...pages.map(p => p.depth));
+      $("summary").textContent = n + " page" + (n === 1 ? "" : "s") + " within depth " + maxd + ". Tick what to copy.";
+      syncCopy();
+    }
+
+    function selectedUrls() {
+      return pages.filter(p => p.selected).map(p => p.url);
+    }
+    function syncCopy() {
+      $("copy").disabled = selectedUrls().length === 0;
+    }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+    }
+
+    $("scan").onclick = async () => {
+      const url = $("url").value.trim();
+      if (!url) { log("Enter a start URL."); return; }
+      $("scan").disabled = true;
+      log("Scanning…");
+      try {
+        const r = await fetch("/api/discover", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ url, max_depth: Number($("depth").value) })
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || r.statusText);
+        pages = (data.pages || []).map(p => ({...p, selected: true}));
+        if (data.out_dir) $("out").value = data.out_dir;
+        render();
+        log("Scan finished.");
+      } catch (err) {
+        log(String(err.message || err));
+      } finally {
+        $("scan").disabled = false;
+      }
+    };
+
+    $("all").onclick = () => { pages.forEach(p => p.selected = true); render(); };
+    $("none").onclick = () => { pages.forEach(p => p.selected = false); render(); };
+
+    $("copy").onclick = async () => {
+      const urls = selectedUrls();
+      if (!urls.length) return;
+      $("copy").disabled = true;
+      log("Copying " + urls.length + " page" + (urls.length === 1 ? "" : "s") + "…");
+      try {
+        const r = await fetch("/api/copy", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            urls,
+            include_assets: $("assets").checked,
+            out_dir: $("out").value.trim()
+          })
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || r.statusText);
+        log("Saved " + data.files + " file" + (data.files === 1 ? "" : "s") + " to " + data.out_dir);
+      } catch (err) {
+        log(String(err.message || err));
+      } finally {
+        syncCopy();
+      }
+    };
+  </script>
+</body>
+</html>
