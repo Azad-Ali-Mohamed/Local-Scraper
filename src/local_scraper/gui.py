@@ -13,6 +13,7 @@ from local_scraper.discover import DiscoveredPage, discover
 from local_scraper.folders import choose_directory
 from local_scraper.typeface import FAMILY, FAMILY_MONO, install_fonts
 
+ICON = Path(__file__).parent / "icons" / "local-scraper.png"
 BG = "#ffffff"
 INK = "#17171a"
 MUTED = "#5c6370"
@@ -29,15 +30,17 @@ def _style(root: tk.Tk, family: str = FAMILY, mono: str = FAMILY_MONO) -> None:
         style.theme_use("clam")
     except tk.TclError:
         pass
-    font = (family, 11)
+    font = (family, 11, "bold")
     title = (family, 16, "bold")
-    small = (family, 10)
+    small = (family, 10, "bold")
+    heading = (family, 11, "bold")
     root.option_add("*Font", font)
     style.configure(".", background=BG, foreground=INK, font=font)
     style.configure("TFrame", background=BG)
     style.configure("TLabel", background=BG, foreground=INK, font=font)
     style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=small)
     style.configure("Title.TLabel", background=BG, foreground=INK, font=title)
+    style.configure("Heading.TLabel", background=BG, foreground=INK, font=heading)
     style.configure("TCheckbutton", background=BG, foreground=INK, font=font)
     style.configure("TCombobox", fieldbackground=BG, background=BG, foreground=INK, font=font)
     style.configure("TEntry", fieldbackground=BG, foreground=INK, font=font)
@@ -71,6 +74,7 @@ class LocalScraperApp:
         self.root.title("Local Scraper")
         self.root.geometry("1080x700")
         self.root.minsize(880, 560)
+        self._set_icon()
         family, mono = FAMILY, FAMILY_MONO
         try:
             family, mono = install_fonts()
@@ -108,27 +112,27 @@ class LocalScraperApp:
             side,
             text="Scan a site, pick pages, save a local copy.",
             style="Muted.TLabel",
-        ).pack(anchor="w", pady=(4, 18))
+        ).pack(anchor="w", pady=(6, 24))
 
-        ttk.Label(side, text="Start URL").pack(anchor="w")
-        ttk.Entry(side, textvariable=self.url_var, width=36).pack(fill="x", pady=(4, 12))
+        ttk.Label(side, text="Start URL", style="Heading.TLabel").pack(anchor="w")
+        ttk.Entry(side, textvariable=self.url_var, width=36).pack(fill="x", pady=(10, 22))
 
-        ttk.Label(side, text="Scan depth").pack(anchor="w")
+        ttk.Label(side, text="Scan depth", style="Heading.TLabel").pack(anchor="w")
         ttk.Combobox(
             side,
             textvariable=self.depth_var,
             values=("0", "1", "2", "3", "4"),
             state="readonly",
             width=8,
-        ).pack(anchor="w", pady=(4, 0))
+        ).pack(anchor="w", pady=(10, 6))
         ttk.Label(
             side,
             text="0 = this page only. 1 = this page + links.",
             style="Muted.TLabel",
-        ).pack(anchor="w", pady=(4, 12))
+        ).pack(anchor="w", pady=(0, 22))
 
         scan_row = ttk.Frame(side)
-        scan_row.pack(fill="x", pady=(0, 16))
+        scan_row.pack(fill="x", pady=(0, 22))
         self.scan_btn = ttk.Button(scan_row, text="Scan", style="Accent.TButton", command=self.on_scan)
         self.scan_btn.pack(side="left", fill="x", expand=True)
         self.cancel_btn = ttk.Button(
@@ -140,11 +144,11 @@ class LocalScraperApp:
             side,
             text="Get assets from the page  (CSS, images, fonts)",
             variable=self.assets_var,
-        ).pack(anchor="w", pady=(0, 16))
+        ).pack(anchor="w", pady=(0, 22))
 
-        ttk.Label(side, text="Save copy to").pack(anchor="w")
+        ttk.Label(side, text="Save copy to", style="Heading.TLabel").pack(anchor="w")
         path_row = ttk.Frame(side)
-        path_row.pack(fill="x", pady=(4, 12))
+        path_row.pack(fill="x", pady=(10, 22))
         ttk.Entry(path_row, textvariable=self.out_var).pack(side="left", fill="x", expand=True)
         ttk.Button(path_row, text="Browse", style="Ghost.TButton", command=self.on_browse).pack(
             side="left", padx=(8, 0)
@@ -191,6 +195,16 @@ class LocalScraperApp:
         self._canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         self._placeholder()
+
+    def _set_icon(self) -> None:
+        path = ICON
+        small = path.with_name("local-scraper-128.png")
+        use = small if small.exists() else path
+        if not use.exists():
+            return
+        image = tk.PhotoImage(file=str(use))
+        self.root.iconphoto(True, image)
+        self.root._icon_image = image
 
     def _placeholder(self) -> None:
         for child in self._list.winfo_children():
@@ -253,7 +267,7 @@ class LocalScraperApp:
                 text=text,
                 bg=BG,
                 fg=MUTED,
-                font=(self._font, 9),
+                font=(self._font, 9, "bold"),
                 anchor="w",
                 width=width,
             ).pack(side="left")
@@ -267,7 +281,7 @@ class LocalScraperApp:
         var = tk.BooleanVar(value=True)
         self._checks.append(var)
         ttk.Checkbutton(row, variable=var, command=self._sync_copy).pack(side="left")
-        tk.Label(row, text=str(page.depth), bg=BG, fg=MUTED, width=6, anchor="w", font=(self._font, 11)).pack(
+        tk.Label(row, text=str(page.depth), bg=BG, fg=MUTED, width=6, anchor="w", font=(self._font, 11, "bold")).pack(
             side="left"
         )
         tk.Label(
@@ -277,7 +291,7 @@ class LocalScraperApp:
             fg=INK,
             width=28,
             anchor="w",
-            font=(self._font, 11),
+            font=(self._font, 11, "bold"),
         ).pack(side="left")
         tk.Label(
             row,
