@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from local_scraper.copy_job import copy_pages
+from local_scraper.metadata import FILENAME, build_metadata, license_url_for
 
 
 PAGES = {
@@ -79,3 +81,29 @@ def test_copy_reports_total_bytes(site, tmp_path):
     assert report.files
     assert report.bytes == sum(p.stat().st_size for p in report.files)
     assert report.bytes > 0
+
+
+def test_copy_writes_metadata_file(site, tmp_path):
+    meta = build_metadata(
+        source=site + "/",
+        original_documentation="Test docs",
+        license_name="MIT",
+        pages=1,
+    )
+    copy_pages([site + "/"], tmp_path, include_assets=False, metadata=meta)
+    data = json.loads((tmp_path / FILENAME).read_text(encoding="utf-8"))
+    assert data["source"] == site + "/"
+    assert data["original_documentation"] == "Test docs"
+    assert data["license"] == "MIT"
+    assert data["license_url"] == license_url_for("MIT")
+    assert data["downloaded_for"] == "personal use"
+    assert data["pages"] == 1
+
+
+def test_copy_writes_default_metadata_when_none(site, tmp_path):
+    copy_pages([site + "/"], tmp_path, include_assets=False)
+    data = json.loads((tmp_path / FILENAME).read_text(encoding="utf-8"))
+    assert data["license"] == "Unknown / not stated"
+    assert data["license_url"] == ""
+    assert data["downloaded_for"] == "personal use"
+    assert data["pages"] == 1

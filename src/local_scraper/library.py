@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,6 +20,7 @@ class Artifact:
     pages: list[dict]
     copy_dir: str | None = None
     bytes: int = 0
+    meta: dict = field(default_factory=dict)
     updated_at: str = ""
 
     def __post_init__(self) -> None:

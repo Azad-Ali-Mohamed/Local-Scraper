@@ -9,6 +9,7 @@ from pathlib import Path
 from local_scraper.extract import extract
 from local_scraper.fetcher import Fetcher
 from local_scraper.frontier import normalize_url
+from local_scraper.metadata import write_metadata
 from local_scraper.rewrite import rewrite
 from local_scraper.store import Store
 
@@ -24,6 +25,7 @@ def copy_pages(
     out_dir: Path,
     include_assets: bool = True,
     *,
+    metadata: dict | None = None,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> CopyReport:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -32,6 +34,7 @@ def copy_pages(
     url_to_path: dict[str, Path] = {}
     html_pages: list[tuple[str, Path]] = []
     report = CopyReport()
+    html_count = 0
     try:
         for raw in urls:
             url = normalize_url(raw)
@@ -46,6 +49,7 @@ def copy_pages(
             if on_progress is not None:
                 on_progress(len(report.files), report.bytes)
             if "html" in result.content_type.lower():
+                html_count += 1
                 html_pages.append((key, dest))
                 if include_assets:
                     for found in extract(result.body, result.content_type, result.final_url):
@@ -68,6 +72,21 @@ def copy_pages(
                             on_progress(len(report.files), report.bytes)
         for page_url, path in html_pages:
             rewrite(path, page_url, url_to_path)
+        if metadata is None:
+            metadata = {
+                "source": urls[0] if urls else "",
+                "original_documentation": urls[0] if urls else "",
+                "license": "Unknown / not stated",
+                "license_url": "",
+                "downloaded_for": "personal use",
+                "modified": False,
+                "modification": "",
+                "pages": len(urls),
+                "generated_by": "Local Scrape",
+            }
+        metadata = dict(metadata)
+        metadata["pages"] = html_count
+        write_metadata(out_dir, metadata)
     finally:
         fetcher.close()
     return report

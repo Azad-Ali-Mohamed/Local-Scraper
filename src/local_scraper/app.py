@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from local_scraper.copy_job import copy_pages
 from local_scraper.discover import discover
+from local_scraper.metadata import build_metadata
 
 INDEX = Path(__file__).parent / "web" / "index.html"
 DEFAULT_OUT = Path.home() / "Local-Scraper-copies"
@@ -105,12 +106,25 @@ def make_handler():
                 out = (Path.cwd() / out).resolve()
             host = urlparse(str(urls[0])).hostname or "site"
             dest = out / host
+            metadata = data.get("metadata")
+            if not isinstance(metadata, dict):
+                metadata = build_metadata(
+                    source=str(urls[0]),
+                    original_documentation=str(urls[0]),
+                )
+            metadata = dict(metadata)
+            metadata.setdefault("pages", len(urls))
             try:
-                saved = copy_pages([str(u) for u in urls], dest, include_assets=include_assets)
+                saved = copy_pages(
+                    [str(u) for u in urls],
+                    dest,
+                    include_assets=include_assets,
+                    metadata=metadata,
+                )
             except Exception as exc:
                 _json_response(self, 400, {"error": str(exc)})
                 return
-            _json_response(self, 200, {"files": len(saved), "out_dir": str(dest)})
+            _json_response(self, 200, {"files": len(saved), "out_dir": str(dest), "metadata": metadata})
 
         def log_message(self, format, *args):
             return

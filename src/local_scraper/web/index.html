@@ -81,6 +81,16 @@
       border-radius: 4px;
     }
     .row { display: grid; grid-template-columns: 1fr 88px; gap: 8px; }
+    .details {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      border: 1px solid var(--line);
+      background: #fffdf8;
+      border-radius: 4px;
+      padding: 14px;
+    }
+    .details .row { grid-template-columns: 1fr 1fr; }
     .btn {
       height: 44px;
       border: 0;
@@ -207,6 +217,49 @@
       <label class="field">Save copy to
         <input id="out" type="text">
       </label>
+      <div class="details">
+        <label class="field">Original documentation
+          <input id="orig" type="text" placeholder="https://example.com/docs" autocomplete="off">
+        </label>
+        <div class="row">
+          <label class="field">Downloaded for
+            <select id="downloadFor">
+              <option>personal use</option>
+              <option>education or research</option>
+              <option>internal business use</option>
+              <option>commercial use</option>
+              <option>public sharing</option>
+              <option>other</option>
+            </select>
+          </label>
+          <label class="field">License
+            <select id="license">
+              <option selected>Unknown / not stated</option>
+              <option>MIT</option>
+              <option>Apache-2.0</option>
+              <option>BSD-2-Clause</option>
+              <option>BSD-3-Clause</option>
+              <option>CC BY 4.0</option>
+              <option>CC BY-SA 4.0</option>
+              <option>CC0 1.0</option>
+              <option>GPL-2.0</option>
+              <option>GPL-3.0</option>
+              <option>AGPL-3.0</option>
+              <option>Other</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">License URL
+          <input id="licenseUrl" type="url" placeholder="https://opensource.org/licenses/MIT" autocomplete="off">
+        </label>
+        <label class="toggle">
+          <input id="modified" type="checkbox">
+          <span>This copy was modified</span>
+        </label>
+        <label class="field">Modification note
+          <input id="modification" type="text" placeholder="What did you change?" autocomplete="off">
+        </label>
+      </div>
       <button class="btn" id="copy" type="button" disabled>Make local copy</button>
       <p class="log" id="log"></p>
     </aside>
@@ -228,8 +281,23 @@
   </div>
   <script>
     const $ = (id) => document.getElementById(id);
+    const LICENSES = {
+      "Unknown / not stated": "",
+      "MIT": "https://opensource.org/licenses/MIT",
+      "Apache-2.0": "https://www.apache.org/licenses/LICENSE-2.0",
+      "BSD-2-Clause": "https://opensource.org/licenses/BSD-2-Clause",
+      "BSD-3-Clause": "https://opensource.org/licenses/BSD-3-Clause",
+      "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/",
+      "CC BY-SA 4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "CC0 1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "GPL-2.0": "https://www.gnu.org/licenses/gpl-2.0.html",
+      "GPL-3.0": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "AGPL-3.0": "https://www.gnu.org/licenses/agpl-3.0.html",
+      "Other": ""
+    };
     let pages = [];
     $("out").value = "";
+    $("license").onchange = () => { $("licenseUrl").value = LICENSES[$("license").value] || ""; };
 
     function log(msg) { $("log").textContent = msg; }
 
@@ -275,6 +343,7 @@
     $("scan").onclick = async () => {
       const url = $("url").value.trim();
       if (!url) { log("Enter a start URL."); return; }
+      $("orig").value = url;
       $("scan").disabled = true;
       log("Scanning…");
       try {
@@ -300,8 +369,24 @@
     $("none").onclick = () => { pages.forEach(p => p.selected = false); render(); };
 
     $("copy").onclick = async () => {
+      const url = $("url").value.trim();
       const urls = selectedUrls();
       if (!urls.length) return;
+      if ($("license").value === "Other" && !$("licenseUrl").value.trim()) {
+        log("License URL is required for Other.");
+        return;
+      }
+      const metadata = {
+        source: url,
+        original_documentation: $("orig").value.trim() || url,
+        license: $("license").value,
+        license_url: $("licenseUrl").value.trim(),
+        downloaded_for: $("downloadFor").value,
+        modified: $("modified").checked,
+        modification: $("modification").value.trim(),
+        pages: urls.length,
+        generated_by: "Local Scrape"
+      };
       $("copy").disabled = true;
       log("Copying " + urls.length + " page" + (urls.length === 1 ? "" : "s") + "…");
       try {
@@ -311,7 +396,8 @@
           body: JSON.stringify({
             urls,
             include_assets: $("assets").checked,
-            out_dir: $("out").value.trim()
+            out_dir: $("out").value.trim(),
+            metadata
           })
         });
         const data = await r.json();

@@ -16,6 +16,13 @@ from local_scraper.copy_job import copy_pages
 from local_scraper.discover import DiscoveredPage, discover
 from local_scraper.folders import choose_directory
 from local_scraper.library import Artifact, delete_artifact, load_artifacts, save_artifact
+from local_scraper.metadata import (
+    DOWNLOAD_FOR_CHOICES,
+    FILENAME,
+    LICENSE_CHOICES,
+    build_metadata,
+    license_url_for,
+)
 from local_scraper.sizes import format_bytes
 from local_scraper.typeface import FAMILY, FAMILY_MONO, install_fonts
 from local_scraper.ui_pump import UiPump
@@ -133,6 +140,12 @@ class LocalScraperApp:
         self.depth_var = tk.StringVar(value="1")
         self.out_var = tk.StringVar(value=str(DEFAULT_OUT))
         self.assets_var = tk.BooleanVar(value=True)
+        self.orig_doc_var = tk.StringVar()
+        self.download_for_var = tk.StringVar(value="personal use")
+        self.license_var = tk.StringVar(value="Unknown / not stated")
+        self.license_url_var = tk.StringVar()
+        self.modified_var = tk.BooleanVar(value=False)
+        self.modification_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Choose New scan or open a saved copy.")
         self._pages: list[DiscoveredPage] = []
         self._checks: list[tk.BooleanVar] = []
@@ -161,6 +174,21 @@ class LocalScraperApp:
             return
         self.root.iconphoto(True, image)
         self.root._icon_image = image
+
+    def on_license_changed(self) -> None:
+        self.license_url_var.set(license_url_for(self.license_var.get()))
+
+    def _build_metadata(self, pages: int = 0) -> dict:
+        return build_metadata(
+            source=self.url_var.get().strip(),
+            original_documentation=self.orig_doc_var.get().strip(),
+            license_name=self.license_var.get(),
+            license_url=self.license_url_var.get(),
+            downloaded_for=self.download_for_var.get(),
+            modified=bool(self.modified_var.get()),
+            modification=self.modification_var.get(),
+            pages=pages,
+        )
 
     def _build(self) -> None:
         shell = ttk.Frame(self.root, padding=20)
@@ -239,8 +267,25 @@ class LocalScraperApp:
     def _build_scan(self) -> None:
         self._scan.columnconfigure(1, weight=1)
         self._scan.rowconfigure(0, weight=1)
-        side = ttk.Frame(self._scan, padding=(0, 0, 20, 0))
-        side.grid(row=0, column=0, sticky="nsw")
+        side_wrap = ttk.Frame(self._scan, padding=(0, 0, 14, 0))
+        side_wrap.grid(row=0, column=0, sticky="nsw")
+        side_canvas = tk.Canvas(side_wrap, bg=BG, highlightthickness=0, bd=0, width=340)
+        side_scroll = ttk.Scrollbar(side_wrap, orient="vertical", command=side_canvas.yview)
+        side_canvas.configure(yscrollcommand=side_scroll.set)
+        side_canvas.pack(side="left", fill="y", expand=True)
+        side_scroll.pack(side="right", fill="y")
+        side = ttk.Frame(side_canvas)
+        side_window = side_canvas.create_window((0, 0), window=side, anchor="nw")
+        side.bind("<Configure>", lambda _e: side_canvas.configure(scrollregion=side_canvas.bbox("all")))
+        side_canvas.bind("<Configure>", lambda e: side_canvas.itemconfigure(side_window, width=e.width))
+
+        def _wheel(event):
+            if event.delta:
+                side_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            return "break"
+
+        side_canvas.bind("<MouseWheel>", _wheel)
+        side.bind("<MouseWheel>", _wheel)
 
         ttk.Button(side, text="Home", style="Ghost.TButton", command=self.show_home).pack(anchor="w", pady=(0, 16))
         ttk.Label(side, text=APP_NAME, style="Heading.TLabel").pack(anchor="w")
@@ -287,6 +332,36 @@ class LocalScraperApp:
         ttk.Button(path_row, text="Browse", style="Ghost.TButton", command=self.on_browse).pack(
             side="left", padx=(8, 0)
         )
+
+        details = ttk.LabelFrame(side, text="Copy details", padding=12)
+        details.pack(fill="x", pady=(0, 16))
+        ttk.Label(details, text="Original documentation", style="Muted.TLabel").pack(anchor="w")
+        ttk.Entry(details, textvariable=self.orig_doc_var).pack(fill="x", pady=(6, 12))
+        ttk.Label(details, text="Downloaded for", style="Muted.TLabel").pack(anchor="w")
+        ttk.Combobox(
+            details,
+            textvariable=self.download_for_var,
+            values=list(DOWNLOAD_FOR_CHOICES),
+            state="readonly",
+        ).pack(fill="x", pady=(6, 12))
+        ttk.Label(details, text="License", style="Muted.TLabel").pack(anchor="w")
+        license_box = ttk.Combobox(
+            details,
+            textvariable=self.license_var,
+            values=[label for label, _ in LICENSE_CHOICES],
+            state="readonly",
+        )
+        license_box.pack(fill="x", pady=(6, 12))
+        license_box.bind("<<ComboboxSelected>>", lambda _e: self.on_license_changed())
+        ttk.Label(details, text="License URL", style="Muted.TLabel").pack(anchor="w")
+        ttk.Entry(details, textvariable=self.license_url_var).pack(fill="x", pady=(6, 12))
+        ttk.Checkbutton(details, text="This copy was modified", variable=self.modified_var).pack(anchor="w")
+        ttk.Entry(details, textvariable=self.modification_var).pack(fill="x", pady=(6, 0))
+        ttk.Label(
+            details,
+            text="Saved as LOCAL-SCRAPE-METADATA.json in the copied folder.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(10, 0))
 
         self.copy_btn = ttk.Button(
             side, text="Make local copy", style="Accent.TButton", command=self.on_copy, state="disabled"
@@ -340,6 +415,7 @@ class LocalScraperApp:
         self._pages = []
         self._checks = []
         self.url_var.set("")
+        self.orig_doc_var.set("")
         self.depth_var.set("1")
         self._placeholder()
         self.status_var.set("Paste a URL and press Scan.")
@@ -409,6 +485,13 @@ class LocalScraperApp:
         self.depth_var.set(str(nxt))
         if art.copy_dir:
             self.out_var.set(str(Path(art.copy_dir).parent))
+        meta = art.meta or {}
+        self.orig_doc_var.set(str(meta.get("original_documentation") or art.start_url))
+        self.download_for_var.set(str(meta.get("downloaded_for") or "personal use"))
+        self.license_var.set(str(meta.get("license") or "Unknown / not stated"))
+        self.license_url_var.set(str(meta.get("license_url") or ""))
+        self.modified_var.set(bool(meta.get("modified")))
+        self.modification_var.set(str(meta.get("modification") or ""))
         self._pages = []
         self._checks = []
         self._placeholder()
@@ -444,8 +527,8 @@ class LocalScraperApp:
             n, nbytes = payload
             self.status_var.set(f"Copying… {n} files, {format_bytes(nbytes)}")
         elif kind == "copy_done":
-            dest, n, nbytes, err = payload
-            self._copy_done(dest, n, nbytes, err)
+            dest, n, nbytes, err, meta = payload  # type: ignore[misc]
+            self._copy_done(dest, n, nbytes, err, meta)
 
     def _on_canvas_size(self, event) -> None:
         self._canvas.itemconfigure(self._list_window, width=event.width)
@@ -544,6 +627,8 @@ class LocalScraperApp:
         if not url.startswith(("http://", "https://")):
             self.status_var.set("URL must start with http:// or https://")
             return
+        if not self.orig_doc_var.get().strip():
+            self.orig_doc_var.set(url)
         try:
             depth = max(0, min(int(self.depth_var.get()), 4))
         except ValueError:
@@ -595,6 +680,7 @@ class LocalScraperApp:
         else:
             self._artifact.pages = pages
             self._artifact.scan_depth = max(self._artifact.scan_depth, depth)
+        self._artifact.meta = self._build_metadata(pages=len(pages))
         save_artifact(self._artifact)
 
     def _scan_done(self, pages: list[DiscoveredPage], err: str, stopped: bool) -> None:
@@ -632,6 +718,11 @@ class LocalScraperApp:
         host = urlparse(urls[0]).hostname or "site"
         dest = out / host
         include_assets = bool(self.assets_var.get())
+        meta = self._build_metadata(pages=len(urls))
+        if self.license_var.get() == "Other" and not meta["license_url"]:
+            self.status_var.set("Choose a license, or enter a license URL for Other.")
+            self.log("Copy blocked: license URL is required for Other.")
+            return
         self._set_busy(True, scanning=False)
         self.status_var.set(f"Copying {len(urls)} page{'s' if len(urls) != 1 else ''}…")
         self.log(f"Copy started  {len(urls)} pages  assets={'on' if include_assets else 'off'}  -> {dest}")
@@ -649,11 +740,11 @@ class LocalScraperApp:
                 err = str(exc)
                 n = 0
                 nbytes = 0
-            self._pump.post(("copy_done", (dest, n, nbytes, err)))
+            self._pump.post(("copy_done", (dest, n, nbytes, err, meta)))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _copy_done(self, dest: Path, n: int, nbytes: int, err: str) -> None:
+    def _copy_done(self, dest: Path, n: int, nbytes: int, err: str, meta: dict) -> None:
         self._set_busy(False)
         if err:
             self.status_var.set(err)
@@ -662,9 +753,11 @@ class LocalScraperApp:
         size = format_bytes(nbytes)
         self.status_var.set(f"Saved {n} file{'s' if n != 1 else ''} ({size}) to {dest}")
         self.log(f"Copy finished. {n} files, {size} -> {dest}")
+        self.log(f"Metadata written to {dest / FILENAME}")
         if self._artifact is not None:
             self._artifact.copy_dir = str(dest)
             self._artifact.bytes = nbytes
+            self._artifact.meta = meta
             save_artifact(self._artifact)
 
 
