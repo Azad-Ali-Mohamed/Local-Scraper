@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-scraper"
+version = "0.1.0"
+description = "Download a website into a browsable local copy"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Azad Ali Mohamed" }]
+dependencies = [
+  "httpx>=0.27",
+  "beautifulsoup4>=4.12",
+  "lxml>=5.0",
+]
+
+[project.scripts]
+local-scraper = "local_scraper.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
