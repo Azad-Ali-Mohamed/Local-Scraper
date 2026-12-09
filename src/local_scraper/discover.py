@@ -43,6 +43,7 @@ def discover(
     timeout_s: float = 20.0,
     cancel: Event | None = None,
     on_page: Callable[[DiscoveredPage], None] | None = None,
+    on_fetch: Callable[[str], None] | None = None,
 ) -> list[DiscoveredPage]:
     start = normalize_url(start_url)
     fetcher = Fetcher(timeout_s=timeout_s)
@@ -56,6 +57,8 @@ def discover(
                 break
             if item.kind != "html" or item.depth > max_depth:
                 continue
+            if on_fetch is not None:
+                on_fetch(item.url)
             try:
                 result = fetcher.fetch(item.url)
             except Exception:

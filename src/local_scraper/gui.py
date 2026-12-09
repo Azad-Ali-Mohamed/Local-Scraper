@@ -12,6 +12,7 @@ from local_scraper.copy_job import copy_pages
 from local_scraper.discover import DiscoveredPage, discover
 from local_scraper.folders import choose_directory
 from local_scraper.typeface import FAMILY, FAMILY_MONO, install_fonts
+from local_scraper.ui_pump import UiPump
 
 ICON = Path(__file__).parent / "icons" / "local-scraper.png"
 BG = "#ffffff"
@@ -97,6 +98,7 @@ class LocalScraperApp:
         self._header_built = False
 
         self._build()
+        self._pump = UiPump(self.root, self._on_ui_event)
 
     def _build(self) -> None:
         shell = ttk.Frame(self.root, padding=20)
@@ -251,6 +253,19 @@ class LocalScraperApp:
             return ""
         return self._term.get("1.0", "end-1c")
 
+    def _on_ui_event(self, event: object) -> None:
+        kind, payload = event  # type: ignore[misc]
+        if kind == "page":
+            self._append_page(payload)
+        elif kind == "log":
+            self.log(str(payload))
+        elif kind == "scan_done":
+            pages, err, stopped = payload
+            self._scan_done(pages, err, stopped)
+        elif kind == "copy_done":
+            dest, n, err = payload
+            self._copy_done(dest, n, err)
+
     def _on_canvas_size(self, event) -> None:
         self._canvas.itemconfigure(self._list_window, width=event.width)
 
@@ -376,17 +391,26 @@ class LocalScraperApp:
         self.log(f"Scan started  {url}  depth={depth}")
 
         def on_page(page: DiscoveredPage) -> None:
-            self.root.after(0, lambda p=page: self._append_page(p))
+            self._pump.post(("page", page))
+
+        def on_fetch(fetch_url: str) -> None:
+            self._pump.post(("log", f"fetch  {fetch_url}"))
 
         def work() -> None:
             try:
-                pages = discover(url, max_depth=depth, cancel=self._cancel, on_page=on_page)
+                pages = discover(
+                    url,
+                    max_depth=depth,
+                    cancel=self._cancel,
+                    on_page=on_page,
+                    on_fetch=on_fetch,
+                )
                 err = ""
             except Exception as exc:
                 pages = []
                 err = str(exc)
             stopped = self._cancel.is_set()
-            self.root.after(0, lambda: self._scan_done(pages, err, stopped))
+            self._pump.post(("scan_done", (pages, err, stopped)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -432,7 +456,7 @@ class LocalScraperApp:
             except Exception as exc:
                 err = str(exc)
                 n = 0
-            self.root.after(0, lambda: self._copy_done(dest, n, err))
+            self._pump.post(("copy_done", (dest, n, err)))
 
         threading.Thread(target=work, daemon=True).start()
 
