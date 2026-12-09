@@ -72,3 +72,10 @@ def test_copy_rewrites_links_to_local_paths(site, tmp_path):
     text = home.read_text(encoding="utf-8")
     assert "about" in text
     assert site not in text
+
+
+def test_copy_reports_total_bytes(site, tmp_path):
+    report = copy_pages([site + "/"], tmp_path, include_assets=True)
+    assert report.files
+    assert report.bytes == sum(p.stat().st_size for p in report.files)
+    assert report.bytes > 0

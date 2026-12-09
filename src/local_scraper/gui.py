@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import threading
-import tkinter as tk
+import uuid
+import webbrowser
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
+import tkinter as tk
 from urllib.parse import urlparse
 
 from local_scraper.copy_job import copy_pages
 from local_scraper.discover import DiscoveredPage, discover
 from local_scraper.folders import choose_directory
+from local_scraper.library import Artifact, delete_artifact, load_artifacts, save_artifact
+from local_scraper.sizes import format_bytes
 from local_scraper.typeface import FAMILY, FAMILY_MONO, install_fonts
 from local_scraper.ui_pump import UiPump
 
+APP_NAME = "Local Scrape"
 ICON = Path(__file__).parent / "icons" / "local-scraper.png"
 BG = "#ffffff"
 INK = "#17171a"
@@ -32,7 +39,7 @@ def _style(root: tk.Tk, family: str = FAMILY, mono: str = FAMILY_MONO) -> None:
     except tk.TclError:
         pass
     font = (family, 11, "bold")
-    title = (family, 16, "bold")
+    title = (family, 22, "bold")
     small = (family, 10, "bold")
     heading = (family, 11, "bold")
     root.option_add("*Font", font)
@@ -50,7 +57,7 @@ def _style(root: tk.Tk, family: str = FAMILY, mono: str = FAMILY_MONO) -> None:
         background=ACCENT,
         foreground="#ffffff",
         font=(family, 11, "bold"),
-        padding=(14, 8),
+        padding=(14, 10),
         borderwidth=0,
     )
     style.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#99b6fe")])
@@ -59,21 +66,58 @@ def _style(root: tk.Tk, family: str = FAMILY, mono: str = FAMILY_MONO) -> None:
         background=BG,
         foreground=INK,
         font=font,
-        padding=(12, 7),
+        padding=(12, 8),
         borderwidth=1,
         relief="solid",
     )
     style.map("Ghost.TButton", background=[("active", "#f4f7ff")])
     style.configure("TSeparator", background=LINE)
-    root._ls_font = family
-    root._ls_mono = mono
+
+
+def _page_to_dict(page: DiscoveredPage) -> dict:
+    return {
+        "url": page.url,
+        "path": page.path,
+        "depth": page.depth,
+        "title": page.title,
+        "parent": page.parent,
+        "kind": page.kind,
+    }
+
+
+def _page_from_dict(data: dict) -> DiscoveredPage:
+    return DiscoveredPage(
+        url=data["url"],
+        path=data.get("path") or "/",
+        depth=int(data.get("depth") or 0),
+        title=data.get("title") or "",
+        parent=data.get("parent"),
+        kind=data.get("kind") or "html",
+    )
+
+
+def _open_path(path: Path) -> None:
+    if os.name == "nt":
+        os.startfile(path)  # type: ignore[attr-defined]
+        return
+    opener = "open" if os.uname().sysname == "Darwin" else "xdg-open"
+    subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _home_file(copy_dir: Path) -> Path | None:
+    for name in ("index.html", "index.htm"):
+        direct = copy_dir / name
+        if direct.exists():
+            return direct
+    matches = list(copy_dir.rglob("index.html"))
+    return min(matches, key=lambda p: len(p.parts)) if matches else None
 
 
 class LocalScraperApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Local Scraper")
-        self.root.geometry("1080x700")
+        self.root.title(APP_NAME)
+        self.root.geometry("1080x720")
         self.root.minsize(880, 560)
         self._set_icon()
         family, mono = FAMILY, FAMILY_MONO
@@ -89,33 +133,120 @@ class LocalScraperApp:
         self.depth_var = tk.StringVar(value="1")
         self.out_var = tk.StringVar(value=str(DEFAULT_OUT))
         self.assets_var = tk.BooleanVar(value=True)
-        self.status_var = tk.StringVar(value="Paste a URL and scan to see subpages.")
+        self.status_var = tk.StringVar(value="Choose New scan or open a saved copy.")
         self._pages: list[DiscoveredPage] = []
         self._checks: list[tk.BooleanVar] = []
         self._busy = False
         self._mode = ""
         self._cancel = threading.Event()
         self._header_built = False
+        self._artifact: Artifact | None = None
+        self._continuing = False
 
         self._build()
         self._pump = UiPump(self.root, self._on_ui_event)
+        self.show_home()
+
+    def _photo(self, name: str) -> tk.PhotoImage | None:
+        path = ICON.with_name(name)
+        if not path.exists():
+            path = ICON
+        if not path.exists():
+            return None
+        return tk.PhotoImage(file=str(path))
+
+    def _set_icon(self) -> None:
+        image = self._photo("local-scraper-128.png")
+        if image is None:
+            return
+        self.root.iconphoto(True, image)
+        self.root._icon_image = image
 
     def _build(self) -> None:
         shell = ttk.Frame(self.root, padding=20)
         shell.pack(fill="both", expand=True)
-        shell.columnconfigure(1, weight=1)
+        shell.columnconfigure(0, weight=1)
         shell.rowconfigure(0, weight=1)
-        shell.rowconfigure(1, weight=0)
+        self._stage = ttk.Frame(shell)
+        self._stage.grid(row=0, column=0, sticky="nsew")
+        self._stage.columnconfigure(0, weight=1)
+        self._stage.rowconfigure(0, weight=1)
 
-        side = ttk.Frame(shell, padding=(0, 0, 20, 0))
-        side.grid(row=0, column=0, sticky="nsw")
+        self._home = ttk.Frame(self._stage)
+        self._library = ttk.Frame(self._stage)
+        self._scan = ttk.Frame(self._stage)
+        for frame in (self._home, self._library, self._scan):
+            frame.grid(row=0, column=0, sticky="nsew")
 
-        ttk.Label(side, text="Local Scraper", style="Title.TLabel").pack(anchor="w")
+        self._build_home()
+        self._build_library()
+        self._build_scan()
+
+        term_wrap = tk.Frame(shell, bg=LINE, highlightthickness=0)
+        term_wrap.grid(row=1, column=0, sticky="ew", pady=(14, 0))
+        term_inner = tk.Frame(term_wrap, bg="#17171a")
+        term_inner.pack(fill="both", expand=True, padx=1, pady=1)
+        tk.Label(
+            term_inner,
+            text="Status",
+            bg="#17171a",
+            fg="#9aa3b2",
+            font=(self._mono, 9, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=8, pady=(4, 0))
+        self._term = tk.Text(
+            term_inner,
+            height=6,
+            wrap="word",
+            bg="#17171a",
+            fg="#e8eaed",
+            insertbackground="#e8eaed",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            font=(self._mono, 10),
+            state="disabled",
+        )
+        self._term.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.log(f"{APP_NAME} ready.")
+
+    def _build_home(self) -> None:
+        box = ttk.Frame(self._home)
+        box.place(relx=0.5, rely=0.42, anchor="center")
+        icon = self._photo("local-scraper-128.png")
+        if icon is not None:
+            self._home_icon = icon
+            tk.Label(box, image=icon, bg=BG).pack(pady=(0, 16))
+        ttk.Label(box, text=APP_NAME, style="Title.TLabel").pack()
         ttk.Label(
-            side,
+            box,
             text="Scan a site, pick pages, save a local copy.",
             style="Muted.TLabel",
-        ).pack(anchor="w", pady=(6, 24))
+        ).pack(pady=(8, 28))
+        ttk.Button(box, text="New scan", style="Accent.TButton", command=self.on_new_scan).pack(
+            fill="x", pady=(0, 10)
+        )
+        ttk.Button(box, text="My copies", style="Ghost.TButton", command=self.show_library).pack(fill="x")
+
+    def _build_library(self) -> None:
+        top = ttk.Frame(self._library)
+        top.pack(fill="x", pady=(0, 12))
+        ttk.Button(top, text="Home", style="Ghost.TButton", command=self.show_home).pack(side="left")
+        ttk.Label(top, text="My copies", style="Title.TLabel").pack(side="left", padx=16)
+        self._lib_list = ttk.Frame(self._library)
+        self._lib_list.pack(fill="both", expand=True)
+
+    def _build_scan(self) -> None:
+        self._scan.columnconfigure(1, weight=1)
+        self._scan.rowconfigure(0, weight=1)
+        side = ttk.Frame(self._scan, padding=(0, 0, 20, 0))
+        side.grid(row=0, column=0, sticky="nsw")
+
+        ttk.Button(side, text="Home", style="Ghost.TButton", command=self.show_home).pack(anchor="w", pady=(0, 16))
+        ttk.Label(side, text=APP_NAME, style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(side, text="Scan a site, pick pages, save a local copy.", style="Muted.TLabel").pack(
+            anchor="w", pady=(6, 24)
+        )
 
         ttk.Label(side, text="Start URL", style="Heading.TLabel").pack(anchor="w")
         ttk.Entry(side, textvariable=self.url_var, width=36).pack(fill="x", pady=(10, 22))
@@ -161,22 +292,16 @@ class LocalScraperApp:
             side, text="Make local copy", style="Accent.TButton", command=self.on_copy, state="disabled"
         )
         self.copy_btn.pack(fill="x", pady=(4, 16))
+        ttk.Label(side, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(anchor="w")
 
-        ttk.Label(side, textvariable=self.status_var, style="Muted.TLabel", wraplength=300).pack(
-            anchor="w"
-        )
-
-        main = ttk.Frame(shell)
+        main = ttk.Frame(self._scan)
         main.grid(row=0, column=1, sticky="nsew")
         main.rowconfigure(1, weight=1)
         main.columnconfigure(0, weight=1)
-
         head = ttk.Frame(main)
         head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(head, text="Subpages", style="Title.TLabel").pack(side="left")
-        ttk.Button(head, text="Select all", style="Ghost.TButton", command=self.select_all).pack(
-            side="right"
-        )
+        ttk.Label(head, text="Subpages", style="Heading.TLabel").pack(side="left")
+        ttk.Button(head, text="Select all", style="Ghost.TButton", command=self.select_all).pack(side="right")
         ttk.Button(head, text="Select none", style="Ghost.TButton", command=self.select_none).pack(
             side="right", padx=(0, 8)
         )
@@ -185,14 +310,10 @@ class LocalScraperApp:
         list_wrap.grid(row=1, column=0, sticky="nsew")
         inner = tk.Frame(list_wrap, bg=BG)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
-
         self._canvas = tk.Canvas(inner, bg=BG, highlightthickness=0, bd=0)
         scroll = ttk.Scrollbar(inner, orient="vertical", command=self._canvas.yview)
         self._list = tk.Frame(self._canvas, bg=BG)
-        self._list.bind(
-            "<Configure>",
-            lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")),
-        )
+        self._list.bind("<Configure>", lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
         self._list_window = self._canvas.create_window((0, 0), window=self._list, anchor="nw")
         self._canvas.configure(yscrollcommand=scroll.set)
         self._canvas.pack(side="left", fill="both", expand=True)
@@ -200,45 +321,102 @@ class LocalScraperApp:
         self._canvas.bind("<Configure>", self._on_canvas_size)
         self._placeholder()
 
-        term_wrap = tk.Frame(shell, bg=LINE, highlightthickness=0)
-        term_wrap.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(14, 0))
-        term_inner = tk.Frame(term_wrap, bg="#17171a")
-        term_inner.pack(fill="both", expand=True, padx=1, pady=1)
-        term_head = tk.Frame(term_inner, bg="#17171a")
-        term_head.pack(fill="x")
-        tk.Label(
-            term_head,
-            text="Status",
-            bg="#17171a",
-            fg="#9aa3b2",
-            font=(self._mono, 9, "bold"),
-            anchor="w",
-        ).pack(side="left", padx=8, pady=(4, 0))
-        self._term = tk.Text(
-            term_inner,
-            height=6,
-            wrap="word",
-            bg="#17171a",
-            fg="#e8eaed",
-            insertbackground="#e8eaed",
-            relief="flat",
-            borderwidth=0,
-            highlightthickness=0,
-            font=(self._mono, 10),
-            state="disabled",
-        )
-        self._term.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-        self.log("Ready. Paste a URL and press Scan.")
+    def _show(self, frame: ttk.Frame) -> None:
+        frame.tkraise()
 
-    def _set_icon(self) -> None:
-        path = ICON
-        small = path.with_name("local-scraper-128.png")
-        use = small if small.exists() else path
-        if not use.exists():
+    def show_home(self) -> None:
+        self._show(self._home)
+
+    def show_library(self) -> None:
+        self._refresh_library()
+        self._show(self._library)
+
+    def show_scan(self) -> None:
+        self._show(self._scan)
+
+    def on_new_scan(self) -> None:
+        self._artifact = None
+        self._continuing = False
+        self._pages = []
+        self._checks = []
+        self.url_var.set("")
+        self.depth_var.set("1")
+        self._placeholder()
+        self.status_var.set("Paste a URL and press Scan.")
+        self.show_scan()
+
+    def _refresh_library(self) -> None:
+        for child in self._lib_list.winfo_children():
+            child.destroy()
+        items = load_artifacts()
+        if not items:
+            ttk.Label(self._lib_list, text="No saved copies yet.", style="Muted.TLabel").pack(anchor="w", pady=20)
             return
-        image = tk.PhotoImage(file=str(use))
-        self.root.iconphoto(True, image)
-        self.root._icon_image = image
+        for art in items:
+            row = tk.Frame(self._lib_list, bg=BG, highlightbackground=LINE, highlightthickness=1)
+            row.pack(fill="x", pady=8)
+            inner = ttk.Frame(row, padding=12)
+            inner.pack(fill="x")
+            ttk.Label(inner, text=art.start_url, style="Heading.TLabel").pack(anchor="w")
+            meta = f"depth {art.scan_depth}  ·  {len(art.pages)} pages  ·  {format_bytes(art.bytes)}"
+            ttk.Label(inner, text=meta, style="Muted.TLabel").pack(anchor="w", pady=(4, 10))
+            actions = ttk.Frame(inner)
+            actions.pack(fill="x")
+            ttk.Button(actions, text="Open", style="Ghost.TButton", command=lambda a=art: self.open_copy(a)).pack(
+                side="left", padx=(0, 8)
+            )
+            ttk.Button(
+                actions, text="Show in folder", style="Ghost.TButton", command=lambda a=art: self.open_folder(a)
+            ).pack(side="left", padx=(0, 8))
+            ttk.Button(
+                actions, text="Scan deeper", style="Accent.TButton", command=lambda a=art: self.continue_scan(a)
+            ).pack(side="left", padx=(0, 8))
+            ttk.Button(actions, text="Delete", style="Ghost.TButton", command=lambda a=art: self.remove_copy(a)).pack(
+                side="left"
+            )
+
+    def open_copy(self, art: Artifact) -> None:
+        if not art.copy_dir:
+            self.log("No local copy on disk yet. Open Scan deeper or make a copy first.")
+            return
+        home = _home_file(Path(art.copy_dir))
+        if home is None:
+            self.log(f"No index.html in {art.copy_dir}")
+            return
+        webbrowser.open(home.as_uri())
+        self.log(f"Opened {home}")
+
+    def open_folder(self, art: Artifact) -> None:
+        path = Path(art.copy_dir) if art.copy_dir else DEFAULT_OUT
+        if not path.exists():
+            self.log(f"Folder missing: {path}")
+            return
+        _open_path(path)
+        self.log(f"Opened folder {path}")
+
+    def remove_copy(self, art: Artifact) -> None:
+        if not messagebox.askyesno(APP_NAME, "Delete this saved copy?"):
+            return
+        delete_artifact(art)
+        self.log(f"Deleted {art.start_url}")
+        self._refresh_library()
+
+    def continue_scan(self, art: Artifact) -> None:
+        self._artifact = art
+        self._continuing = True
+        self.url_var.set(art.start_url)
+        nxt = min(4, int(art.scan_depth) + 1)
+        self.depth_var.set(str(nxt))
+        if art.copy_dir:
+            self.out_var.set(str(Path(art.copy_dir).parent))
+        self._pages = []
+        self._checks = []
+        self._placeholder()
+        for data in art.pages:
+            self._append_page(_page_from_dict(data))
+        self.status_var.set(f"Ready to scan deeper (depth {nxt}). Already have {len(self._pages)} pages.")
+        self.log(f"Continue {art.start_url} from depth {art.scan_depth} to {nxt}")
+        self.show_scan()
 
     def log(self, message: str) -> None:
         if not hasattr(self, "_term"):
@@ -262,9 +440,12 @@ class LocalScraperApp:
         elif kind == "scan_done":
             pages, err, stopped = payload
             self._scan_done(pages, err, stopped)
+        elif kind == "copy_progress":
+            n, nbytes = payload
+            self.status_var.set(f"Copying… {n} files, {format_bytes(nbytes)}")
         elif kind == "copy_done":
-            dest, n, err = payload
-            self._copy_done(dest, n, err)
+            dest, n, nbytes, err = payload
+            self._copy_done(dest, n, nbytes, err)
 
     def _on_canvas_size(self, event) -> None:
         self._canvas.itemconfigure(self._list_window, width=event.width)
@@ -328,17 +509,13 @@ class LocalScraperApp:
         header.pack(fill="x", padx=12, pady=(8, 0))
         for text, width in ((" ", 4), ("Depth", 8), ("Title", 28), ("Path", 28)):
             tk.Label(
-                header,
-                text=text,
-                bg=BG,
-                fg=MUTED,
-                font=(self._font, 9, "bold"),
-                anchor="w",
-                width=width,
+                header, text=text, bg=BG, fg=MUTED, font=(self._font, 9, "bold"), anchor="w", width=width
             ).pack(side="left")
         self._header_built = True
 
     def _append_page(self, page: DiscoveredPage) -> None:
+        if any(existing.url == page.url for existing in self._pages):
+            return
         self._ensure_header()
         self._pages.append(page)
         row = tk.Frame(self._list, bg=BG)
@@ -350,22 +527,11 @@ class LocalScraperApp:
             side="left"
         )
         tk.Label(
-            row,
-            text=page.title or page.path,
-            bg=BG,
-            fg=INK,
-            width=28,
-            anchor="w",
-            font=(self._font, 11, "bold"),
+            row, text=page.title or page.path, bg=BG, fg=INK, width=28, anchor="w", font=(self._font, 11, "bold")
         ).pack(side="left")
-        tk.Label(
-            row,
-            text=page.path,
-            bg=BG,
-            fg=MUTED,
-            font=(self._mono, 10),
-            anchor="w",
-        ).pack(side="left", fill="x", expand=True)
+        tk.Label(row, text=page.path, bg=BG, fg=MUTED, font=(self._mono, 10), anchor="w").pack(
+            side="left", fill="x", expand=True
+        )
         n = len(self._pages)
         self.status_var.set(f"Scanning… {n} page{'s' if n != 1 else ''} so far.")
         self.log(f"found  d={page.depth}  {page.path}")
@@ -383,12 +549,14 @@ class LocalScraperApp:
         except ValueError:
             depth = 1
         self._cancel.clear()
-        self._pages = []
-        self._checks = []
-        self._placeholder()
+        known = list(self._pages) if self._continuing and self._pages else None
+        if not known:
+            self._pages = []
+            self._checks = []
+            self._placeholder()
         self._set_busy(True, scanning=True)
         self.status_var.set("Scanning…")
-        self.log(f"Scan started  {url}  depth={depth}")
+        self.log(f"Scan started  {url}  depth={depth}" + ("  (continue)" if known else ""))
 
         def on_page(page: DiscoveredPage) -> None:
             self._pump.post(("page", page))
@@ -404,6 +572,7 @@ class LocalScraperApp:
                     cancel=self._cancel,
                     on_page=on_page,
                     on_fetch=on_fetch,
+                    known=known,
                 )
                 err = ""
             except Exception as exc:
@@ -413,6 +582,20 @@ class LocalScraperApp:
             self._pump.post(("scan_done", (pages, err, stopped)))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _persist_scan(self, depth: int) -> None:
+        pages = [_page_to_dict(p) for p in self._pages]
+        if self._artifact is None:
+            self._artifact = Artifact(
+                id=uuid.uuid4().hex[:12],
+                start_url=self.url_var.get().strip(),
+                scan_depth=depth,
+                pages=pages,
+            )
+        else:
+            self._artifact.pages = pages
+            self._artifact.scan_depth = max(self._artifact.scan_depth, depth)
+        save_artifact(self._artifact)
 
     def _scan_done(self, pages: list[DiscoveredPage], err: str, stopped: bool) -> None:
         self._set_busy(False)
@@ -426,14 +609,19 @@ class LocalScraperApp:
             self.status_var.set("No same-site pages found.")
             self.log("Scan finished. No same-site pages found.")
             return
+        try:
+            depth = int(self.depth_var.get())
+        except ValueError:
+            depth = 1
+        self._persist_scan(depth)
+        self._continuing = True
         if stopped:
             msg = f"Scan stopped. Finished. {n} page{'s' if n != 1 else ''} kept. Tick what to copy."
-            self.status_var.set(msg)
             self.log(f"Scan stopped. Finished. Kept {n} page{'s' if n != 1 else ''}.")
         else:
             msg = f"Scan finished. {n} page{'s' if n != 1 else ''} found. Tick what to copy."
-            self.status_var.set(msg)
             self.log(f"Scan finished. {n} page{'s' if n != 1 else ''} found.")
+        self.status_var.set(msg)
         self._sync_copy()
 
     def on_copy(self) -> None:
@@ -448,26 +636,36 @@ class LocalScraperApp:
         self.status_var.set(f"Copying {len(urls)} page{'s' if len(urls) != 1 else ''}…")
         self.log(f"Copy started  {len(urls)} pages  assets={'on' if include_assets else 'off'}  -> {dest}")
 
+        def on_progress(n: int, nbytes: int) -> None:
+            self._pump.post(("copy_progress", (n, nbytes)))
+
         def work() -> None:
             try:
-                saved = copy_pages(urls, dest, include_assets=include_assets)
+                report = copy_pages(urls, dest, include_assets=include_assets, on_progress=on_progress)
                 err = ""
-                n = len(saved)
+                n = len(report.files)
+                nbytes = report.bytes
             except Exception as exc:
                 err = str(exc)
                 n = 0
-            self._pump.post(("copy_done", (dest, n, err)))
+                nbytes = 0
+            self._pump.post(("copy_done", (dest, n, nbytes, err)))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _copy_done(self, dest: Path, n: int, err: str) -> None:
+    def _copy_done(self, dest: Path, n: int, nbytes: int, err: str) -> None:
         self._set_busy(False)
         if err:
             self.status_var.set(err)
             self.log(f"error  {err}")
             return
-        self.status_var.set(f"Saved {n} file{'s' if n != 1 else ''} to {dest}")
-        self.log(f"Copy finished. Saved {n} file{'s' if n != 1 else ''} to {dest}")
+        size = format_bytes(nbytes)
+        self.status_var.set(f"Saved {n} file{'s' if n != 1 else ''} ({size}) to {dest}")
+        self.log(f"Copy finished. {n} files, {size} -> {dest}")
+        if self._artifact is not None:
+            self._artifact.copy_dir = str(dest)
+            self._artifact.bytes = nbytes
+            save_artifact(self._artifact)
 
 
 def run_gui() -> None:

@@ -88,3 +88,13 @@ def test_discover_stop_keeps_pages_found_so_far(site):
     assert "/" in paths
     assert paths == set(seen)
     assert "/team" not in paths
+
+
+def test_discover_can_continue_deeper_from_known_pages(site):
+    first = discover(site + "/", max_depth=0)
+    assert {p.path for p in first} == {"/"}
+    second = discover(site + "/", max_depth=2, known=first)
+    paths = {p.path for p in second}
+    assert "/" in paths
+    assert "/about" in paths
+    assert "/team" in paths

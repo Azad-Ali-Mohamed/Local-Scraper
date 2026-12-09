@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Version=1.0
-Name=Local Scraper
+Version=1.2
+Name=Local Scrape
 Comment=Scan a website and save a local copy
 Exec=/home/hpscr99/develop/Local-Scraper/.venv/bin/local-scraper
 Path=/home/hpscr99/develop/Local-Scraper
-Icon=local-scraper
+Icon=/home/hpscr99/develop/Local-Scraper/src/local_scraper/icons/local-scraper.png
 Terminal=false
 Categories=Utility;Network;
-StartupWMClass=local-scraper
+StartupWMClass=Tk
 StartupNotify=true

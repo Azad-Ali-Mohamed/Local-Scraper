@@ -44,13 +44,23 @@ def discover(
     cancel: Event | None = None,
     on_page: Callable[[DiscoveredPage], None] | None = None,
     on_fetch: Callable[[str], None] | None = None,
+    known: list[DiscoveredPage] | None = None,
 ) -> list[DiscoveredPage]:
     start = normalize_url(start_url)
     fetcher = Fetcher(timeout_s=timeout_s)
     frontier = Frontier()
-    frontier.seed(start)
-    pages: list[DiscoveredPage] = []
+    pages: list[DiscoveredPage] = list(known or [])
+    known_urls = {p.url for p in pages}
     parent_of: dict[str, str | None] = {start: None}
+    for p in pages:
+        parent_of[p.url] = p.parent
+        frontier.mark_seen(p.url)
+    if known:
+        for p in pages:
+            if p.depth < max_depth:
+                frontier.push(QueuedUrl(url=p.url, depth=p.depth, kind="html"))
+    else:
+        frontier.seed(start)
     try:
         while item := frontier.next():
             if cancel is not None and cancel.is_set():
@@ -79,9 +89,11 @@ def discover(
                 title=_title(result.body, path),
                 parent=parent_of.get(item.url),
             )
-            pages.append(page)
-            if on_page is not None:
-                on_page(page)
+            if page.url not in known_urls:
+                pages.append(page)
+                known_urls.add(page.url)
+                if on_page is not None:
+                    on_page(page)
             if item.depth >= max_depth:
                 continue
             for found in extract(result.body, result.content_type, result.final_url):

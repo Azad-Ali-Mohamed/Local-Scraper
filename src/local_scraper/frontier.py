@@ -45,6 +45,14 @@ class Frontier:
         self._queue.append(QueuedUrl(url=url, depth=item.depth, kind=item.kind))
         return True
 
+    def mark_seen(self, url: str) -> None:
+        self._seen.add(normalize_url(url))
+
+    def push(self, item: QueuedUrl) -> None:
+        url = normalize_url(item.url)
+        self._seen.add(url)
+        self._queue.append(QueuedUrl(url=url, depth=item.depth, kind=item.kind))
+
     def next(self) -> QueuedUrl | None:
         if not self._queue:
             return None
